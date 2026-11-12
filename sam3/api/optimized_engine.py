@@ -28,7 +28,11 @@ if not 8e9 <= LIMIT_BYTES <= 37e9:
 class MemoryMonitor:
     def __init__(self):
         pynvml.nvmlInit()
-        visible_device = os.environ.get('CUDA_VISIBLE_DEVICES', '').split(',', 1)[0].strip()
+        # CUDA's ordinal ordering may differ from NVML's physical index ordering.
+        # Prefer the UUID of the device actually selected by PyTorch.
+        visible_device = str(getattr(torch.cuda.get_device_properties(0), 'uuid', ''))
+        if not visible_device.startswith(('GPU-', 'MIG-')):
+            visible_device = os.environ.get('CUDA_VISIBLE_DEVICES', '').split(',', 1)[0].strip()
         if visible_device.startswith(('GPU-', 'MIG-')):
             self.handle = pynvml.nvmlDeviceGetHandleByUUID(visible_device)
         elif visible_device.isdecimal():

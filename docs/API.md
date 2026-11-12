@@ -2,6 +2,8 @@
 
 The service listens on `http://127.0.0.1:8034` by default. Set the `SAM3_API_KEY` environment variable and send `Authorization: Bearer <key>` on API requests. `/health`, `/healthz`, `/docs`, and `/openapi.json` are public for health checks and schema discovery.
 
+Install with `bash scripts/setup_api.sh`, then launch with `bash scripts/start_api.sh`. The launcher activates Conda and loads the repository's `.env` without needing Slurm or a service manager. `--check` checks dependencies, the local checkpoint path, and a small compiled CUDA kernel on the selected GPU without loading model weights. See the [deployment instructions](../README.md#bash--conda-deployment) for checkpoint download and configuration.
+
 ## OpenAI Chat Completions
 
 `POST /v1/chat/completions` accepts an OpenAI-style user message containing a text prompt and a base64 image data URL. Remote HTTP(S) image URLs are not fetched. The response content is JSON with a `results` array containing detections, scores, boxes, and COCO RLE masks. SAM3 does not generate text tokens; `usage` is zeroed rather than estimated.

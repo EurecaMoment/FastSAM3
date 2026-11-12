@@ -17,46 +17,72 @@ The API returns segmentation data as JSON in an OpenAI Chat Completions response
 
 The adapter exposes inference capabilities, not the upstream training/evaluation workflows or the SAM 3.1 Object Multiplex predictor. The current video adapter uses the upstream `build_sam3_video_model` API and is intended for the SAM 3 checkpoint family; validate SAM 3.1 checkpoint compatibility before production use.
 
-### Environment
+### Bash + Conda Deployment
 
-Use a Linux host with a CUDA-capable NVIDIA GPU. The upstream installation currently recommends Python 3.12+, PyTorch 2.7+, and CUDA 12.6+; the commands below use PyTorch 2.10 with CUDA 12.8.
+Run the inference service directly from Bash in a Conda environment. Slurm, `sbatch`, `srun`, Docker, and systemd are not required. The upstream cluster training tools are optional and are not installed or invoked by the API setup.
+
+Use Linux x86-64 (glibc 2.28+, such as Ubuntu 20.04+), Conda, an NVIDIA Ampere-or-newer GPU with BF16 support, and a host NVIDIA driver compatible with CUDA 12.8 (R570 or newer is the straightforward choice). Setup installs Python 3.12, PyTorch 2.10.0, torchvision 0.25.0, CUDA runtime wheels, API dependencies, and a host compiler inside Conda for `torch.compile`; it requires no `sudo`. The default batch/memory profile comes from an A100 80 GB deployment. For smaller GPUs, lower the batch size and tune the memory fraction before starting.
+
+The installation and API have been exercised in a fresh Conda environment with both batch 1 and the default batch 32 profile. See the [deployment validation record](docs/DEPLOYMENT_VALIDATION.md) for the tested environment, interface checks, and hardware limits.
 
 ```bash
-conda create -n fastsam3 python=3.12 -y
-conda activate fastsam3
-pip install torch==2.10.0 torchvision --index-url https://download.pytorch.org/whl/cu128
 git clone https://github.com/EurecaMoment/FastSAM3.git
 cd FastSAM3
-pip install -e ".[api]"
+bash scripts/setup_api.sh
 ```
 
-SAM 3 checkpoints are gated. Accept the terms for [facebook/sam3 on Hugging Face](https://huggingface.co/facebook/sam3), then authenticate and download the checkpoint:
+Setup creates or updates the `fastsam3` Conda environment and creates `.env` with a random API key if the file does not exist. Rerunning setup preserves an existing `.env`. Conda must be on `PATH`, or set `CONDA_EXE=/path/to/conda`; the scripts initialize Conda themselves, including non-interactive Bash shells.
+
+Accept the model terms for [facebook/sam3 on Hugging Face](https://huggingface.co/facebook/sam3), then download the gated SAM 3 checkpoint:
 
 ```bash
+conda activate fastsam3
 hf auth login
 hf download facebook/sam3 sam3.pt --local-dir checkpoints
-cp .env.example .env
 ```
 
-Edit `.env` and set `SAM3_API_KEY` to a long random secret. Keep the default `SAM3_HOST=127.0.0.1` for local use. For a remote service, set `SAM3_HOST=0.0.0.0`, configure a firewall or TLS reverse proxy, and retain a strong API key. The process uses the first visible CUDA device; set `CUDA_VISIBLE_DEVICES` to the desired physical GPU ID before launch.
+An existing checkpoint can be reused by setting `SAM3_CHECKPOINT` in `.env` or passing `--model /path/to/sam3.pt` at startup. Weights and private configuration are excluded from Git.
 
 ### Start the Service
 
 ```bash
-set -a
-source .env
-set +a
-fastsam3-api
+# Check imports, checkpoint, GPU, and a tiny compiled CUDA kernel.
+bash scripts/start_api.sh --check
+
+# Run in the foreground; Ctrl+C stops the service.
+bash scripts/start_api.sh
 ```
 
-Or start with the module entry point: `python -m sam3.api`. The service binds to `127.0.0.1:8034` by default. Check readiness and the exposed feature/limit profile with:
+The launcher activates Conda, switches to the repository directory, loads `.env`, and starts one Python server process. It defaults to GPU 0 and `http://127.0.0.1:8034`. GPU selection is applied before PyTorch or model imports. Compilation and CUDA Graph warmup on the first launch can take several minutes; readiness becomes available after warmup completes.
+
+`--check` loads no model weights. It verifies that the installed driver and Conda compiler can execute a small `torch.compile` CUDA kernel, so a driver/compiler mismatch is caught before model loading. Older drivers may need an administrator update or NVIDIA-supported CUDA forward compatibility; this is a host prerequisite, not a Slurm dependency.
+
+Override settings on the command line, for example:
 
 ```bash
-curl http://127.0.0.1:8034/healthz
-curl -H "Authorization: Bearer $SAM3_API_KEY" http://127.0.0.1:8034/v1/capabilities
+bash scripts/start_api.sh --gpu 0 --host 0.0.0.0 --port 8034 \
+    --model /path/to/sam3.pt --max-batch-size 16
 ```
 
-The interactive API reference is at `http://127.0.0.1:8034/docs`.
+On a GPU with less memory, start with `--max-batch-size 1`. The default memory fraction permits the allocator to use only 40% of the GPU; on a dedicated GPU, for example, `--gpu-memory-utilization 0.80` permits more memory while retaining the configured process ceiling. Complete model warmup and test the intended image/video workload before increasing batch size; `--check` alone does not establish that the model fits.
+
+The generated `.env` supplies the API key for remote access. Configuration priority is **command-line flags > exported environment variables > `.env`**. An alternate file can be selected with `--env-file /path/to/service.env`; relative checkpoint/video paths resolve against the repository, independent of the launch directory. See `bash scripts/start_api.sh --help` for options. To use another Conda environment name:
+
+```bash
+bash scripts/setup_api.sh my-fastsam3
+SAM3_CONDA_ENV=my-fastsam3 bash scripts/start_api.sh
+```
+
+For an already active environment, `python -m sam3.api` and `fastsam3-api` use the same configuration and startup checks. For a background process with ordinary Bash tools:
+
+```bash
+mkdir -p logs
+nohup bash scripts/start_api.sh > logs/fastsam3.log 2>&1 &
+echo $! > logs/fastsam3.pid
+# Stop with: kill "$(cat logs/fastsam3.pid)"
+```
+
+Check readiness with `curl http://127.0.0.1:8034/healthz`. API documentation is at `http://127.0.0.1:8034/docs`; authenticated feature discovery is available at `GET /v1/capabilities` using the Bearer key from `.env`.
 
 ### OpenAI SDK Example
 
@@ -65,8 +91,10 @@ import base64
 import json
 import os
 from pathlib import Path
+from dotenv import load_dotenv
 from openai import OpenAI
 
+load_dotenv()
 client = OpenAI(
     base_url="http://127.0.0.1:8034/v1",
     api_key=os.environ["SAM3_API_KEY"],
@@ -84,7 +112,7 @@ response = client.chat.completions.create(
 segmentation = json.loads(response.choices[0].message.content)
 ```
 
-Install the client library separately with `pip install openai` to run this example.
+Install the client libraries separately with `pip install openai python-dotenv` to run this example from the repository directory.
 
 For box/point prompts, reusable image sessions, video tracking, limits, and streaming details, see [the API reference](docs/API.md). Performance options and resource ceilings are configured through `.env`; see [`.env.example`](.env.example).
 

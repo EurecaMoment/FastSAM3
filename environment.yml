@@ -1,0 +1,12 @@
+name: fastsam3
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.12
+  - pip
+  - setuptools>=61,<81
+  # torch.compile needs a host compiler; provide it inside Conda, without sudo.
+  - c-compiler
+  - cxx-compiler
+  - ninja

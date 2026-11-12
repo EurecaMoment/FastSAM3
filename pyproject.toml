@@ -7,7 +7,7 @@ name = "sam3"
 dynamic = ["version"]
 description = "SAM 3 implementation with an optimized OpenAI-compatible inference API"
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.12"
 license = {file = "LICENSE"}
 authors = [
     {name = "Meta AI Research"}
@@ -17,10 +17,6 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.8",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
@@ -37,12 +33,18 @@ dependencies = [
 
 [project.optional-dependencies]
 api = [
+    "torch==2.10.0",
+    "torchvision==0.25.0",
+    "einops>=0.8",
     "fastapi>=0.115,<1",
-    "opencv-python-headless>=4.10",
+    "opencv-python-headless>=4.10,<4.12",
+    "psutil>=5.9",
     "python-dotenv>=1.0",
     "python-multipart>=0.0.20",
     "nvidia-ml-py>=12.560",
     "pycocotools>=2.0.8",
+    "scipy>=1.11",
+    "setuptools>=61,<81",
     "uvicorn[standard]>=0.34,<1",
 ]
 dev = [
@@ -93,7 +95,7 @@ train = [
 "Bug Tracker" = "https://github.com/EurecaMoment/FastSAM3/issues"
 
 [project.scripts]
-fastsam3-api = "sam3.api.server:main"
+fastsam3-api = "sam3.api.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["sam3*"]

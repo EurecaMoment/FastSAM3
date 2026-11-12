@@ -1,5 +1,4 @@
 """OpenAI-compatible FastSAM3 segmentation and tracking server."""
-import argparse
 import asyncio
 import base64
 import contextlib
@@ -29,7 +28,10 @@ from pycocotools import mask as coco_mask
 from torchvision.transforms import v2
 from starlette.responses import StreamingResponse
 
-from .config import VIDEO_DIR
+from .config import get_video_dir, load_environment
+
+load_environment()
+VIDEO_DIR = get_video_dir()
 
 LOG = logging.getLogger('sam3-api')
 BATCH_SIZE = int(os.getenv('SAM3_BATCH_SIZE', '32'))
@@ -47,7 +49,6 @@ INTERACTIVE_SESSION_TTL = 900
 MAX_VIDEO_SESSIONS = 1
 MAX_VIDEO_SESSION_TTL = 1800
 MAX_VIDEO_PROPAGATION_FRAMES = 120
-VIDEO_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
 Image.MAX_IMAGE_PIXELS = MAX_PIXELS
 
 
@@ -757,9 +758,10 @@ async def create_video_session(file: Annotated[UploadFile, File()]):
             raise HTTPException(429, 'Video session capacity reached; close the active session first')
         svc.video_reserved = True
     session_id = uuid.uuid4().hex
-    path = VIDEO_DIR / (session_id + suffix)
+    path = str(VIDEO_DIR / (session_id + suffix))
     size = 0
     try:
+        VIDEO_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
         async with svc.video_upload_semaphore:
             with open(path, 'xb') as destination:
                 while chunk := await file.read(1024 * 1024):
@@ -1006,71 +1008,3 @@ async def segment_batch(data: BatchInput):
 async def segment_file(file: Annotated[UploadFile, File()], prompt: Annotated[str, Form(min_length=1, max_length=256)], threshold: Annotated[float, Form(ge=0, le=1)] = 0.5, max_detections: Annotated[int, Form(ge=1, le=200)] = 100):
     raw = await file.read(MAX_BYTES + 1)
     return await svc.submit([(raw, prompt, threshold, max_detections)])
-
-
-def main():
-    cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('--host')
-    cli.add_argument('--port', type=int)
-    cli.add_argument('--served-model-name')
-    cli.add_argument('--model', help='Path to the SAM3 checkpoint')
-    cli.add_argument('--api-key')
-    cli.add_argument('--max-num-seqs', type=int)
-    cli.add_argument('--max-batch-size', type=int, choices=[8, 16, 32, 48, 64])
-    cli.add_argument('--max-gpu-memory-gb', type=float)
-    cli.add_argument('--gpu-memory-utilization', type=float)
-    args = cli.parse_args()
-    fields = {
-        'host': 'SAM3_HOST', 'port': 'SAM3_PORT',
-        'served_model_name': 'SAM3_MODEL_NAME', 'model': 'SAM3_CHECKPOINT',
-        'api_key': 'SAM3_API_KEY', 'max_num_seqs': 'SAM3_CAPACITY',
-        'max_batch_size': 'SAM3_BATCH_SIZE',
-        'max_gpu_memory_gb': 'SAM3_MAX_GPU_MEMORY_GB',
-        'gpu_memory_utilization': 'SAM3_GPU_MEMORY_FRACTION',
-    }
-    if args.max_num_seqs is not None and not 64 <= args.max_num_seqs <= 1024:
-        cli.error('--max-num-seqs must be between 64 and 1024')
-    if args.max_gpu_memory_gb is not None and not 8 <= args.max_gpu_memory_gb <= 37:
-        cli.error('--max-gpu-memory-gb must be between 8 and 37 (decimal GB)')
-    if args.gpu_memory_utilization is not None and not 0 < args.gpu_memory_utilization <= 1:
-        cli.error('--gpu-memory-utilization must be in (0,1] and is still clamped by the process budget')
-    for name, env_name in fields.items():
-        value = getattr(args, name)
-        if value is not None:
-            os.environ[env_name] = str(value)
-    global API_KEY, BATCH_SIZE, CAPACITY, MODEL_NAME
-    API_KEY = os.getenv('SAM3_API_KEY', '')
-    BATCH_SIZE = int(os.getenv('SAM3_BATCH_SIZE', '32'))
-    CAPACITY = int(os.getenv('SAM3_CAPACITY', '256'))
-    MODEL_NAME = os.getenv('SAM3_MODEL_NAME', 'sam3')
-    if os.getenv('SAM3_HOST', '127.0.0.1') not in {'127.0.0.1', 'localhost', '::1'} and not API_KEY:
-        cli.error('Set SAM3_API_KEY before binding the service to a non-loopback address')
-    svc.queue = asyncio.Queue(maxsize=CAPACITY)
-    from . import optimized_engine
-
-    optimized_engine.MAX_BATCH = BATCH_SIZE
-    optimized_engine.LIMIT_BYTES = int(
-        float(os.getenv('SAM3_MAX_GPU_MEMORY_GB', '37')) * 1e9
-    )
-    optimized_engine.BUCKETS = sorted(
-        set(
-            int(value)
-            for value in os.getenv('SAM3_GRAPH_BUCKETS', '1,2,4,8,12,16,24,32').split(',')
-            if int(value) <= BATCH_SIZE
-        ) | {BATCH_SIZE}
-    )
-    import uvicorn
-
-    uvicorn.run(
-        'sam3.api.server:app',
-        host=os.getenv('SAM3_HOST', '127.0.0.1'),
-        port=int(os.getenv('SAM3_PORT', '8034')),
-        workers=1,
-        backlog=1024,
-        timeout_keep_alive=30,
-        access_log=False,
-    )
-
-
-if __name__ == '__main__':
-    main()
