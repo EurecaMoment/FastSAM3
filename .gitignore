@@ -130,6 +130,7 @@ dmypy.json
 weights/
 checkpoints/
 sam3_logs/
+sam3/api/video_sessions/
 
 # Data files
 *.h5

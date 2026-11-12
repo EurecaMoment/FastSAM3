@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "sam3"
 dynamic = ["version"]
-description = "SAM3 (Segment Anything Model 3) implementation"
+description = "SAM 3 implementation with an optimized OpenAI-compatible inference API"
 readme = "README.md"
 requires-python = ">=3.8"
 license = {file = "LICENSE"}
@@ -36,6 +36,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+api = [
+    "fastapi>=0.115,<1",
+    "opencv-python-headless>=4.10",
+    "python-dotenv>=1.0",
+    "python-multipart>=0.0.20",
+    "nvidia-ml-py>=12.560",
+    "pycocotools>=2.0.8",
+    "uvicorn[standard]>=0.34,<1",
+]
 dev = [
     "pytest",
     "pytest-cov",
@@ -79,8 +88,12 @@ train = [
 ]
 
 [project.urls]
-"Homepage" = "https://github.com/facebookresearch/sam3"
-"Bug Tracker" = "https://github.com/facebookresearch/sam3/issues"
+"Homepage" = "https://github.com/EurecaMoment/FastSAM3"
+"Upstream" = "https://github.com/facebookresearch/sam3"
+"Bug Tracker" = "https://github.com/EurecaMoment/FastSAM3/issues"
+
+[project.scripts]
+fastsam3-api = "sam3.api.server:main"
 
 [tool.setuptools.packages.find]
 include = ["sam3*"]

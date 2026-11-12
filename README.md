@@ -1,4 +1,96 @@
-# SAM 3: Segment Anything with Concepts
+# FastSAM3
+
+FastSAM3 is a community fork of Meta's [SAM 3](https://github.com/facebookresearch/sam3) repository. It keeps the upstream model implementation and adds an optimized, OpenAI-compatible HTTP inference service for image segmentation, interactive prompts, and video tracking.
+
+## OpenAI-Compatible Inference API
+
+The API returns segmentation data as JSON in an OpenAI Chat Completions response. It does not generate natural-language answers.
+
+| Capability | Endpoint |
+| --- | --- |
+| Text-concept segmentation, including batched images | `POST /v1/chat/completions`, `POST /v1/segment`, `POST /v1/segment-batch` |
+| Positive and negative boxes; text plus boxes | Chat Completions `extra_body`, or `/v1/segment` |
+| Positive and negative points, instance boxes, candidate masks, iterative mask refinement | Chat Completions `extra_body`, or interactive image sessions |
+| Repeated prompts against one encoded image | `/v1/interactive/sessions` |
+| Video prompts and object tracking | `/v1/videos` sessions |
+| Forward, backward, and bidirectional propagation with SSE | `/v1/videos/{id}/propagate` |
+
+The adapter exposes inference capabilities, not the upstream training/evaluation workflows or the SAM 3.1 Object Multiplex predictor. The current video adapter uses the upstream `build_sam3_video_model` API and is intended for the SAM 3 checkpoint family; validate SAM 3.1 checkpoint compatibility before production use.
+
+### Environment
+
+Use a Linux host with a CUDA-capable NVIDIA GPU. The upstream installation currently recommends Python 3.12+, PyTorch 2.7+, and CUDA 12.6+; the commands below use PyTorch 2.10 with CUDA 12.8.
+
+```bash
+conda create -n fastsam3 python=3.12 -y
+conda activate fastsam3
+pip install torch==2.10.0 torchvision --index-url https://download.pytorch.org/whl/cu128
+git clone https://github.com/EurecaMoment/FastSAM3.git
+cd FastSAM3
+pip install -e ".[api]"
+```
+
+SAM 3 checkpoints are gated. Accept the terms for [facebook/sam3 on Hugging Face](https://huggingface.co/facebook/sam3), then authenticate and download the checkpoint:
+
+```bash
+hf auth login
+hf download facebook/sam3 sam3.pt --local-dir checkpoints
+cp .env.example .env
+```
+
+Edit `.env` and set `SAM3_API_KEY` to a long random secret. Keep the default `SAM3_HOST=127.0.0.1` for local use. For a remote service, set `SAM3_HOST=0.0.0.0`, configure a firewall or TLS reverse proxy, and retain a strong API key. The process uses the first visible CUDA device; set `CUDA_VISIBLE_DEVICES` to the desired physical GPU ID before launch.
+
+### Start the Service
+
+```bash
+set -a
+source .env
+set +a
+fastsam3-api
+```
+
+Or start with the module entry point: `python -m sam3.api`. The service binds to `127.0.0.1:8034` by default. Check readiness and the exposed feature/limit profile with:
+
+```bash
+curl http://127.0.0.1:8034/healthz
+curl -H "Authorization: Bearer $SAM3_API_KEY" http://127.0.0.1:8034/v1/capabilities
+```
+
+The interactive API reference is at `http://127.0.0.1:8034/docs`.
+
+### OpenAI SDK Example
+
+```python
+import base64
+import json
+import os
+from pathlib import Path
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://127.0.0.1:8034/v1",
+    api_key=os.environ["SAM3_API_KEY"],
+)
+image = base64.b64encode(Path("image.jpg").read_bytes()).decode()
+response = client.chat.completions.create(
+    model="sam3",
+    messages=[{"role": "user", "content": [
+        {"type": "text", "text": "truck"},
+        {"type": "image_url", "image_url": {
+            "url": "data:image/jpeg;base64," + image,
+        }},
+    ]}],
+)
+segmentation = json.loads(response.choices[0].message.content)
+```
+
+Install the client library separately with `pip install openai` to run this example.
+
+For box/point prompts, reusable image sessions, video tracking, limits, and streaming details, see [the API reference](docs/API.md). Performance options and resource ceilings are configured through `.env`; see [`.env.example`](.env.example).
+
+## Upstream SAM 3 Project
+
+The following documentation and model code are retained from the upstream SAM 3 repository.
 
 Meta Superintelligence Labs
 
