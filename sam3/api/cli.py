@@ -103,9 +103,19 @@ def configure(argv=None):
 
 
 def check_runtime():
-    if sys.version_info < (3, 12):
-        raise RuntimeError("FastSAM3 API requires Python 3.12 or newer")
     import torch
+
+    # The validated Iluvatar CoreX wheel is built for Python 3.10.
+    # Keep the native NVIDIA requirement and execute the same real kernel checks.
+    corex = torch.cuda.is_available() and "Iluvatar" in torch.cuda.get_device_name(0)
+    if corex:
+        os.environ.setdefault("SAM3_COMPILE_BACKEND", "eager")
+        from .corex_attention import install_corex_attention
+        install_corex_attention()
+    minimum_python = (3, 10) if corex else (3, 12)
+    if sys.version_info < minimum_python:
+        version = '.'.join(map(str, minimum_python))
+        raise RuntimeError(f"FastSAM3 API requires Python {version} or newer on this backend")
 
     if not torch.cuda.is_available():
         raise RuntimeError(

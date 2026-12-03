@@ -43,9 +43,9 @@ Each prediction submits the complete current set of positive and negative points
 
 1. `POST /v1/videos` with multipart field `file` containing an MP4, MOV, AVI, or MKV video.
 2. `POST /v1/videos/{id}/prompts` with a text prompt, for example `{"frame_index":0,"text":"person"}`.
-3. Box prompts use normalized XYWH coordinates, for example `{"frame_index":0,"boxes_xywh":[[0.1,0.2,0.3,0.4]],"box_labels":[1]}`. Text and boxes can be sent together.
+3. Box prompts use normalized XYWH coordinates, for example `{"frame_index":0,"boxes_xywh":[[0.1,0.2,0.3,0.4]],"box_labels":[1]}`. Text and boxes can be sent together. Box label `1` is positive and `0` is negative; submit the complete current box set. A text/box request starts a new semantic tracking state, while points refine or add persistent object ids.
 4. Point prompts use normalized coordinates and an object id, for example `{"frame_index":3,"points":[[0.5,0.6]],"point_labels":[1],"obj_id":42}`. Existing ids refine an object; a new id adds one. Point prompts are sent separately from text/box prompts.
-5. `POST /v1/videos/{id}/propagate` with `{"direction":"forward","start_frame_index":0,"max_frames":120,"stream":true}`. Direction may be `forward`, `backward`, or `both`. `max_frames` limits the total frames returned by one request.
+5. `POST /v1/videos/{id}/propagate` with `{"direction":"forward","start_frame_index":0,"max_frames":120,"stream":true}`. Direction may be `forward`, `backward`, or `both`. `max_frames` limits the total frames returned by one request. With `both`, an interior start reserves output slots for each direction; a boundary passes unused slots to the other direction. The start frame appears once.
 6. Streaming responses emit one `data: {...}` SSE event per frame and finish with `data: [DONE]`. Set `stream=false` for one JSON response. Disconnecting a stream stops propagation and releases the session lock.
 7. `DELETE /v1/videos/{id}/objects/{object_id}` removes an object; `POST /v1/videos/{id}/reset` clears prompts and tracking state; `DELETE /v1/videos/{id}` releases the session and uploaded file.
 

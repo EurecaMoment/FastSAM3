@@ -485,6 +485,8 @@ async def health():
         'gpu': 0,
         'version': '2.1.0',
         'capabilities': ['text', 'box', 'point', 'mask_refinement', 'video_tracking'],
+        'compile_backend': getattr(svc.engine, 'compile_backend', None),
+        'cuda_graph_batches': sorted(svc.engine.graphs) if svc.engine else [],
         'video_model_loaded': svc.video_engine is not None,
         'active_gpu_requests': svc.active_gpu_requests,
     }

@@ -116,6 +116,45 @@ Install the client libraries separately with `pip install openai python-dotenv` 
 
 For box/point prompts, reusable image sessions, video tracking, limits, and streaming details, see [the API reference](docs/API.md). Performance options and resource ceilings are configured through `.env`; see [`.env.example`](.env.example).
 
+## Iluvatar TG-V200 / CoreX deployment
+
+The local CoreX profile uses Python 3.10, the vendor PyTorch 2.7.1 / torchvision
+0.22.1 wheels, CoreX SDK 1.2.0 and driver 4.3.0 on TG-V200 64 GiB cards. Keep
+that vendor-matched environment; the NVIDIA CUDA wheels installed by
+`setup_api.sh` target a different runtime. Run the same native API from this
+repository with an already prepared CoreX environment:
+
+```bash
+conda activate fastsam3-corex
+export CUDA_VISIBLE_DEVICES=10
+export LD_LIBRARY_PATH=/usr/local/corex/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+export SAM3_API_KEY=your-private-key
+export TORCHINDUCTOR_CACHE_DIR="$PWD/runtime/corex/inductor"
+export TRITON_CACHE_DIR="$PWD/runtime/corex/triton"
+python -m sam3.api --model /absolute/path/to/sam3.pt --port 8044 \
+    --max-batch-size 4 --gpu-memory-utilization 0.80
+```
+
+This profile retains the original complete checkpoint and BF16 autocast.
+Attention uses explicit FP32 scores/softmax with 256-query blocks and converts
+outputs back to the model dtype. It disables TF32 and selects the Dynamo eager
+backend; the CoreX Inductor full-model path returned empty masks for a reference
+image despite completing warmup. Real CUDA Graph capture/replay remains enabled
+for image batches. `/health` reports `compile_backend` and `cuda_graph_batches`
+so the active backend is explicit. The NVIDIA profile keeps its original
+Inductor path and Python requirement.
+
+CoreX process-memory protection calls the real vendor `libixml.so` management
+interface using the process-record ABI declared by that SDK. It does not need
+an NVIDIA command-line utility. `COREX_IXML_LIBRARY` can override the library
+path. Mask connected-components postprocessing uses CPU OpenCV on this backend;
+model layers and tracker inference stay on the selected GPU. Point-seeded video
+objects use the upstream instance propagation path, including bounded and
+reverse requests, while text-concept propagation continues to run detection.
+All positive/negative video boxes enter the original geometric prompt encoder.
+See the [CoreX validation record](docs/COREX_DEPLOYMENT_VALIDATION.md) for actual
+image/video results and the precise runtime adaptations.
+
 ## Upstream SAM 3 Project
 
 The following documentation and model code are retained from the upstream SAM 3 repository.

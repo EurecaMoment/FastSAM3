@@ -27,18 +27,22 @@ if not 8e9 <= LIMIT_BYTES <= 37e9:
 
 class MemoryMonitor:
     def __init__(self):
-        pynvml.nvmlInit()
-        # CUDA's ordinal ordering may differ from NVML's physical index ordering.
-        # Prefer the UUID of the device actually selected by PyTorch.
-        visible_device = str(getattr(torch.cuda.get_device_properties(0), 'uuid', ''))
-        if not visible_device.startswith(('GPU-', 'MIG-')):
-            visible_device = os.environ.get('CUDA_VISIBLE_DEVICES', '').split(',', 1)[0].strip()
-        if visible_device.startswith(('GPU-', 'MIG-')):
-            self.handle = pynvml.nvmlDeviceGetHandleByUUID(visible_device)
-        elif visible_device.isdecimal():
-            self.handle = pynvml.nvmlDeviceGetHandleByIndex(int(visible_device))
+        self.corex = "Iluvatar" in torch.cuda.get_device_name(0)
+        self.corex_provider = None
+        if self.corex:
+            from .corex_memory import CorexProcessMemory
+            self.corex_provider = CorexProcessMemory()
         else:
-            self.handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+            pynvml.nvmlInit()
+            visible_device = str(getattr(torch.cuda.get_device_properties(0), 'uuid', ''))
+            if not visible_device.startswith(('GPU-', 'MIG-')):
+                visible_device = os.environ.get('CUDA_VISIBLE_DEVICES', '').split(',', 1)[0].strip()
+            if visible_device.startswith(('GPU-', 'MIG-')):
+                self.handle = pynvml.nvmlDeviceGetHandleByUUID(visible_device)
+            elif visible_device.isdecimal():
+                self.handle = pynvml.nvmlDeviceGetHandleByIndex(int(visible_device))
+            else:
+                self.handle = pynvml.nvmlDeviceGetHandleByIndex(0)
         self.pid = os.getpid()
         self.current = 0
         self.peak = 0
@@ -48,7 +52,8 @@ class MemoryMonitor:
         self.thread.start()
 
     def sample(self):
-        processes = pynvml.nvmlDeviceGetComputeRunningProcesses(self.handle)
+        processes = (self.corex_provider.processes() if self.corex_provider is not None
+                     else pynvml.nvmlDeviceGetComputeRunningProcesses(self.handle))
         self.current = next((p.usedGpuMemory for p in processes if p.pid == self.pid), 0)
         self.peak = max(self.peak, self.current)
         return self.current
@@ -110,12 +115,21 @@ def optimize_rotary(model):
                 attention._apply_rope = MethodType(real_rotary, attention)
 
 
+def _compile_inference(function, **kwargs):
+    backend = os.getenv('SAM3_COMPILE_BACKEND', 'inductor')
+    kwargs['backend'] = backend
+    if backend != 'inductor':
+        kwargs.pop('mode', None)
+    return torch.compile(function, **kwargs)
+
+
 class Engine:
     def __init__(self):
         torch.set_num_threads(4)
         torch.set_num_interop_threads(2)
-        torch.backends.cuda.matmul.allow_tf32 = True
-        torch.backends.cudnn.allow_tf32 = True
+        corex = "Iluvatar" in torch.cuda.get_device_name(0)
+        torch.backends.cuda.matmul.allow_tf32 = not corex
+        torch.backends.cudnn.allow_tf32 = not corex
         torch.backends.cudnn.benchmark = True
         self.monitor = MemoryMonitor()
         total = torch.cuda.get_device_properties(0).total_memory
@@ -126,6 +140,7 @@ class Engine:
         self.allocator_cap = int(min(allocator_budget, total * utilization))
         torch.cuda.set_per_process_memory_fraction(self.allocator_cap/total)
         compile_mode = os.getenv('SAM3_COMPILE_MODE', 'default')
+        self.compile_backend = os.getenv('SAM3_COMPILE_BACKEND', 'inductor')
         self.model = build_sam3_image_model(
             checkpoint_path=str(get_checkpoint()),
             load_from_HF=False,
@@ -142,10 +157,10 @@ class Engine:
         self.compiled_backbone = os.getenv('SAM3_COMPILE_BACKBONE', '1') == '1'
         if self.compiled_backbone:
             trunk = self.model.backbone.vision_backbone.trunk
-            trunk.forward = torch.compile(trunk.forward, fullgraph=True, mode=compile_mode)
+            trunk.forward = _compile_inference(trunk.forward, fullgraph=True, mode=compile_mode)
         text_only_empty_boxes(self.model.geometry_encoder)
         self.eager_grounding = self.model.forward_grounding
-        self.model.forward_grounding = torch.compile(
+        self.model.forward_grounding = _compile_inference(
             self.model.forward_grounding, fullgraph=True, mode=compile_mode
         )
         self.image_processor = Sam3Processor(self.model)
@@ -167,7 +182,7 @@ class Engine:
         self.pixel_values = torch.arange(256, dtype=torch.float32).div_(255).sub_(0.5).div_(0.5).cuda()
         # Fuse conversion and table lookup so a batch of bytes does not need
         # a temporary int64 image tensor before normalization.
-        self.normalize_pixels = torch.compile(
+        self.normalize_pixels = _compile_inference(
             lambda inputs: self.pixel_values[inputs.long()], fullgraph=True, mode='default')
 
     def texts(self, prompts):

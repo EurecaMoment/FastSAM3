@@ -72,6 +72,29 @@ def connected_components(input_tensor: torch.Tensor):
         "Input tensor must be (B, H, W) or (B, 1, H, W)."
     )
 
+    if input_tensor.is_cuda and "Iluvatar" in torch.cuda.get_device_name(input_tensor.device):
+        # Route CUDA-specific component labeling through CPU in the CoreX profile.
+        # Keep the original 8-connected labeling and per-pixel component sizes.
+        import cv2
+        import numpy as np
+
+        if input_tensor.numel() == 0:
+            empty = torch.zeros_like(input_tensor, dtype=torch.int32)
+            return empty, empty.clone()
+        values = input_tensor.detach().to("cpu", dtype=torch.uint8).numpy()
+        labels_batch, counts_batch = [], []
+        for image in values[:, 0]:
+            _, labels, stats, _ = cv2.connectedComponentsWithStats(
+                np.ascontiguousarray(image != 0, dtype=np.uint8), connectivity=8
+            )
+            component_sizes = stats[:, cv2.CC_STAT_AREA].copy()
+            component_sizes[0] = 0
+            labels_batch.append(torch.from_numpy(labels))
+            counts_batch.append(torch.from_numpy(component_sizes[labels]))
+        labels = torch.stack(labels_batch, dim=0).unsqueeze(1).to(input_tensor.device)
+        counts = torch.stack(counts_batch, dim=0).unsqueeze(1).to(input_tensor.device)
+        return labels, counts
+
     if input_tensor.is_cuda:
         if HAS_CC_TORCH:
             return get_connected_components(input_tensor.to(torch.uint8))

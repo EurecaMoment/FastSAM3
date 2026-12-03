@@ -4,12 +4,23 @@
 
 import torch
 
+_COREX_LINEAR_FALLBACK = torch.cuda.is_available() and "Iluvatar" in torch.cuda.get_device_name(0)
+
 addmm_act_op = torch.ops.aten._addmm_activation
 
 
 def addmm_act(activation, linear, mat1):
     if torch.is_grad_enabled():
         raise ValueError("Expected grad to be disabled.")
+    if (not mat1.is_cuda) or _COREX_LINEAR_FALLBACK:
+        # Use the same affine transform and GELU/ReLU on CoreX. This avoids
+        # its CUDA epilogue kernel and preserves the caller's autocast dtype.
+        y = torch.nn.functional.linear(mat1, linear.weight, linear.bias)
+        if activation in [torch.nn.functional.relu, torch.nn.ReLU]:
+            return torch.nn.functional.relu(y)
+        if activation in [torch.nn.functional.gelu, torch.nn.GELU]:
+            return torch.nn.functional.gelu(y, approximate="tanh")
+        raise ValueError(f"Unexpected activation {activation}")
     self = linear.bias.detach()
     mat2 = linear.weight.detach()
     self = self.to(torch.bfloat16)

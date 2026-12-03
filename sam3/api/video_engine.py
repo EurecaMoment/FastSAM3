@@ -139,6 +139,28 @@ def inspect_video(path):
         capture.release()
 
 
+def geometric_video_boxes(model, inference_state, frame_idx, boxes_cxcywh, box_labels):
+    """Encode the API's complete labelled box set with SAM3's geometry encoder.
+
+    The upstream UI helper treats every semantic request as a new single-box
+    visual prompt. The HTTP API accepts multiple positive/negative boxes and
+    text together, so retain every box in the original Prompt structure.
+    """
+    from sam3.model.geometry_encoders import Prompt
+
+    prompt = Prompt(
+        box_embeddings=boxes_cxcywh[:, None, :].to(model.device),
+        box_mask=None,
+        box_labels=box_labels[:, None].to(model.device),
+        point_embeddings=None,
+        point_mask=None,
+        point_labels=None,
+    )
+    if inference_state['text_prompt'] is None:
+        inference_state['per_frame_visual_prompt'][frame_idx] = prompt
+    return boxes_cxcywh, box_labels, prompt
+
+
 class VideoEngine:
     def __init__(self, image_engine=None):
         from sam3.model_builder import build_sam3_video_model
@@ -149,6 +171,7 @@ class VideoEngine:
             compile=False,
         ).eval()
         self.model.max_num_objects = MAX_VIDEO_OBJECTS
+        self.model._get_visual_prompt = MethodType(geometric_video_boxes, self.model)
         self.model._cache_frame_outputs = MethodType(cache_frame_on_cpu, self.model)
         self.model._init_new_tracker_state = MethodType(init_tracker_with_bounded_history, self.model)
         self.shared_parameter_bytes = 0
@@ -202,13 +225,24 @@ class VideoEngine:
             if points is not None and frame_index not in session['state']['cached_frame_outputs']:
                 # Upstream point refinement assumes this frame already has a
                 # detector cache, including when points create the first object.
-                self.model._run_single_frame_inference(session['state'], frame_index, reverse=False)
+                if session.get('instance_tracking', False):
+                    warm = self.model.propagate_in_video(
+                        inference_state=session['state'], start_frame_idx=frame_index,
+                        max_frame_num_to_track=0, reverse=False,
+                        force_tracker_propagation=True)
+                    try:
+                        next(warm, None)
+                    finally:
+                        warm.close()
+                else:
+                    self.model._run_single_frame_inference(session['state'], frame_index, reverse=False)
             frame_index, output = self.model.add_prompt(
                 inference_state=session['state'], frame_idx=frame_index,
                 text_str=text, boxes_xywh=boxes_xywh, box_labels=box_labels,
                 points=points, point_labels=point_labels, obj_id=obj_id,
                 rel_coordinates=True)
         session['has_prompt'] = True
+        session['instance_tracking'] = points is not None
         return self.format_frame(frame_index, output)
 
     @staticmethod
@@ -244,10 +278,20 @@ class VideoEngine:
         for reverse in ([False, True] if direction == 'both' else [direction == 'backward']):
             if remaining <= 0:
                 break
-            tracking_limit = remaining if reverse else remaining - 1
+            direction_budget = remaining
+            if direction == 'both' and not reverse:
+                # Reserve output slots for the other side of an interior
+                # anchor; unused slots at a boundary flow to the reverse pass.
+                direction_budget -= min(start, limit // 2)
+            tracking_limit = direction_budget if reverse else direction_budget - 1
             processing_order, _ = self.model._get_processing_order(
                 session['state'], start, tracking_limit, reverse)
-            if any(index not in session['state']['cached_frame_outputs'] for index in processing_order):
+            if session.get('instance_tracking', False):
+                # Point-seeded objects need the upstream instance tracker. A VG
+                # pass would treat their ids as unregistered detector tracks.
+                propagate = lambda **kwargs: self.model.propagate_in_video(
+                    force_tracker_propagation=True, **kwargs)
+            elif any(index not in session['state']['cached_frame_outputs'] for index in processing_order):
                 # Upstream assumes a propagation covers the whole video. Its
                 # action history otherwise switches later bounded requests to
                 # fetching masks for frames that have never been processed.
@@ -285,6 +329,7 @@ class VideoEngine:
     def reset(self, session):
         self.model.reset_state(session['state'])
         session['has_prompt'] = False
+        session['instance_tracking'] = False
 
     def close(self, session):
         session['state'].clear()
