@@ -154,6 +154,11 @@ class Sam3BasePredictor:
             init_kwargs["async_loading_frames"] = self.async_loading_frames
         if hasattr(self, "video_loader_type"):
             init_kwargs["video_loader_type"] = self.video_loader_type
+        # SAM3 and Multiplex expose different state-offload options.
+        import inspect
+        parameters = inspect.signature(self.model.init_state).parameters
+        if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values()):
+            init_kwargs = {key: value for key, value in init_kwargs.items() if key in parameters}
         inference_state = self.model.init_state(**init_kwargs)
 
         if not session_id:

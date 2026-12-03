@@ -15,7 +15,7 @@ The API returns segmentation data as JSON in an OpenAI Chat Completions response
 | Video prompts and object tracking | `/v1/videos` sessions |
 | Forward, backward, and bidirectional propagation with SSE | `/v1/videos/{id}/propagate` |
 
-The adapter exposes inference capabilities, not the upstream training/evaluation workflows or the SAM 3.1 Object Multiplex predictor. The current video adapter uses the upstream `build_sam3_video_model` API and is intended for the SAM 3 checkpoint family; validate SAM 3.1 checkpoint compatibility before production use.
+The adapter exposes inference capabilities rather than upstream training/evaluation workflows. Its default video backend uses the original SAM 3 checkpoint. An optional SAM 3.1 Object Multiplex backend uses the official `Sam3MultiplexVideoPredictor` through the same video-session HTTP endpoints; select it with the settings below.
 
 ### Bash + Conda Deployment
 
@@ -154,6 +154,34 @@ reverse requests, while text-concept propagation continues to run detection.
 All positive/negative video boxes enter the original geometric prompt encoder.
 See the [CoreX validation record](docs/COREX_DEPLOYMENT_VALIDATION.md) for actual
 image/video results and the precise runtime adaptations.
+
+## SAM 3.1 Object Multiplex video backend
+
+The video backend can be selected independently of image inference. The image
+engine continues to use the complete SAM 3 checkpoint, while video sessions load
+the complete SAM 3.1 Multiplex checkpoint without sharing parameters across the
+two versions. Use a separate process/port when retaining an existing SAM 3 service:
+
+```bash
+export SAM3_VIDEO_MODEL_VERSION=sam3.1
+export SAM3_VIDEO_CHECKPOINT=/absolute/path/to/sam3.1_multiplex.pt
+export SAM3_VIDEO_GROUNDING_BATCH_SIZE=4
+python -m sam3.api --model /absolute/path/to/sam3.pt --port 8046 \
+    --max-batch-size 1 --gpu-memory-utilization 0.80
+```
+
+`/health` reports `video_model_version`, `video_parameter_count` and whether the
+video predictor has been loaded; `/v1/capabilities` identifies the selected video
+version. The `/v1/videos` upload/prompt/propagation/removal/reset endpoints retain
+the same interface. Video objects use normalized points and XYWH boxes.
+
+On the validated TG-V200 CoreX profile, detection processes four frames per
+batch, while the original Multiplex bucket holds 16 objects. These are separate
+settings. Video inference uses eager BF16 execution with complete FP32 reference
+attention; CUDA Graphs apply to the image engine. The upstream Multiplex predictor
+supports text, boxes and points and does not implement caller-supplied `add_mask`.
+See the [SAM 3.1 validation record](docs/COREX_SAM31_VALIDATION.md) for full-video
+results, interaction checks and memory/sequence limits.
 
 ## Upstream SAM 3 Project
 

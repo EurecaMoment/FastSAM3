@@ -49,6 +49,21 @@ Each prediction submits the complete current set of positive and negative points
 6. Streaming responses emit one `data: {...}` SSE event per frame and finish with `data: [DONE]`. Set `stream=false` for one JSON response. Disconnecting a stream stops propagation and releases the session lock.
 7. `DELETE /v1/videos/{id}/objects/{object_id}` removes an object; `POST /v1/videos/{id}/reset` clears prompts and tracking state; `DELETE /v1/videos/{id}` releases the session and uploaded file.
 
+### SAM 3.1 selection and continuation
+
+Set `SAM3_VIDEO_MODEL_VERSION=sam3.1` and an absolute `SAM3_VIDEO_CHECKPOINT` path
+before starting a separate service process. The image checkpoint remains the
+SAM 3 checkpoint passed with `--model`. `video.model_version` in capabilities
+identifies the selected video predictor. Text, positive/negative boxes, points,
+object removal and bidirectional propagation use the same endpoints above.
+The upstream Multiplex predictor does not support a binary `add_mask` prompt.
+
+Point coordinates belong to their specified frame. For sequential continuation,
+start at the frame after the last returned frame. In the bidirectional lifecycle
+check, the last returned frame was 0; after deleting object 42, forward frames
+1 through 3 retained object 43. The API's score 1.0 for manually registered
+instances is the upstream object registration score, not a pixel-accuracy rate.
+
 ## Other Endpoints
 
 | Method and path | Description |
@@ -70,4 +85,4 @@ Each prediction submits the complete current set of positive and negative points
 - The default process memory ceiling is 37 decimal GB. The actual PyTorch caching-allocator budget is further bounded by GPU capacity and `SAM3_GPU_MEMORY_FRACTION`.
 - Invalid inputs return HTTP 400; busy sessions 409; capacity limits 429; and CUDA workspace failures 503. Error responses include an OpenAI-style `error` object.
 
-The service uses BF16 autocast, `torch.compile`, CUDA Graph batching, text-feature caching, uint8 host-to-device image transfer, fused normalization, image-feature reuse, and shared image/video weights. Video frames remain CPU-resident and cached masks use lossless RLE. Throughput depends on GPU, batch size, image dimensions, prompt count, and video length; validate settings on the target host.
+The service uses BF16 autocast, `torch.compile`, CUDA Graph batching, text-feature caching, uint8 host-to-device image transfer, fused normalization, image-feature reuse, and shared image/video weights. The default SAM 3 backend keeps video frames on CPU and cached masks in lossless RLE. SAM 3.1 Multiplex currently keeps its bounded normalized video tensor on GPU; longer clips offload tracker history to CPU. Its video execution is eager, while image requests retain CUDA Graphs. Throughput depends on GPU, batch size, image dimensions, prompt count, and video length; validate settings on the target host.

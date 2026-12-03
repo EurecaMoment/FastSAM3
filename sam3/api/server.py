@@ -216,8 +216,15 @@ class Service:
 
     def get_video_engine(self):
         if self.video_engine is None:
-            from .video_engine import VideoEngine
-            self.video_engine = VideoEngine(self.engine)
+            version = os.getenv('SAM3_VIDEO_MODEL_VERSION', 'sam3')
+            if version == 'sam3.1':
+                from .multiplex_engine import MultiplexVideoEngine
+                self.video_engine = MultiplexVideoEngine(self.engine)
+            elif version == 'sam3':
+                from .video_engine import VideoEngine
+                self.video_engine = VideoEngine(self.engine)
+            else:
+                raise ValueError(f'Unsupported SAM3_VIDEO_MODEL_VERSION: {version}')
         return self.video_engine
 
     async def run_gpu(self, function, *args, **kwargs):
@@ -487,6 +494,8 @@ async def health():
         'capabilities': ['text', 'box', 'point', 'mask_refinement', 'video_tracking'],
         'compile_backend': getattr(svc.engine, 'compile_backend', None),
         'cuda_graph_batches': sorted(svc.engine.graphs) if svc.engine else [],
+        'video_model_version': os.getenv('SAM3_VIDEO_MODEL_VERSION', 'sam3'),
+        'video_parameter_count': getattr(svc.video_engine, 'parameter_count', None),
         'video_model_loaded': svc.video_engine is not None,
         'active_gpu_requests': svc.active_gpu_requests,
     }
@@ -514,6 +523,8 @@ async def metrics():
         'last_batch_ms': round(svc.engine.last_ms, 2) if svc.engine else 0,
         'interactive_sessions': len(svc.interactive_sessions),
         'video_sessions': len(svc.video_sessions),
+        'video_model_version': os.getenv('SAM3_VIDEO_MODEL_VERSION', 'sam3'),
+        'video_parameter_count': getattr(svc.video_engine, 'parameter_count', None),
         'video_model_loaded': svc.video_engine is not None,
         'video_shared_parameter_bytes': svc.video_engine.shared_parameter_bytes if svc.video_engine else 0,
         'active_gpu_requests': svc.active_gpu_requests,
@@ -545,7 +556,8 @@ async def capabilities():
                       'max_pixels': MAX_PIXELS, 'max_sessions': MAX_INTERACTIVE_SESSIONS,
                       'session_ttl_seconds': INTERACTIVE_SESSION_TTL,
                       'mask_input': 'one low-resolution logit mask returned by a prior prediction'},
-            'video': {'coordinates': 'normalized [0,1]', 'box_format': 'xywh',
+            'video': {'model_version': os.getenv('SAM3_VIDEO_MODEL_VERSION', 'sam3'),
+                      'coordinates': 'normalized [0,1]', 'box_format': 'xywh',
                       'max_upload_bytes': MAX_VIDEO_BYTES, 'max_frames': MAX_VIDEO_FRAMES,
                       'max_tracked_objects': MAX_VIDEO_OBJECTS, 'max_sessions': MAX_VIDEO_SESSIONS,
                       'session_ttl_seconds': MAX_VIDEO_SESSION_TTL,

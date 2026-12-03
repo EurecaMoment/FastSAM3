@@ -1241,10 +1241,9 @@ class Sam3MultiplexTracking(Sam3MultiplexBase):
     def _build_sam2_output(
         self, inference_state, frame_idx, refined_obj_id_to_mask=None
     ):
-        if not frame_idx in inference_state["cached_frame_outputs"]:
-            return {}
-
-        cached_outputs = inference_state["cached_frame_outputs"][frame_idx]
+        # A point prompt can create the first real output on this frame.
+        # Preserve its refined mask even when no semantic result was cached.
+        cached_outputs = inference_state["cached_frame_outputs"].get(frame_idx, {})
         obj_id_to_mask = cached_outputs.copy()
 
         # Update with refined masks if provided

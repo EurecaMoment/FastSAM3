@@ -726,8 +726,11 @@ class Sam3MultiplexDetector(Sam3MultiplexImageBase):
                 valid_frame_end = propagate_in_video_start_frame_idx
             else:
                 valid_frame_start = propagate_in_video_start_frame_idx
-                valid_frame_end = (
-                    propagate_in_video_start_frame_idx + max_frame_num_to_track
+                # _get_processing_order includes the anchor plus this many
+                # forward steps, while the grounding chunk end is exclusive.
+                valid_frame_end = min(
+                    num_frames,
+                    propagate_in_video_start_frame_idx + max_frame_num_to_track + 1,
                 )
         else:
             valid_frame_start = 0
